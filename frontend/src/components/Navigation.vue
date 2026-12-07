@@ -17,14 +17,6 @@
         智能问诊
       </router-link>
 
-      <router-link
-    v-if="isLoggedIn && currentRole === 'patient'|| isLoggedIn && currentRole === 'doctor'"
-    :to="ChatPath"
-    class="nav-item"
-    :class="{ active: isActive(ChatPath) }">
-    在线问诊
-  </router-link>
-
       <!-- 医生端：仅医生登录后显示 -->
       <router-link
         v-if="isLoggedIn && currentRole === 'doctor'"
@@ -149,17 +141,6 @@ const roleRoutes = {
   doctor: '/doctor/profile',
   admin: '/admin/profile'
 }
-
-const ChatPath = computed(() => {
-  switch (currentRole.value) {
-    case 'doctor':
-      return '/doctor/chat'
-    case 'patient':
-      return '/patient/chat'
-    default:
-      return '/home'
-  }
-})
 
 // 退出登录
 function handleLogout() {

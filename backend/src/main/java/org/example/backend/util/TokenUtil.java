@@ -1,18 +1,22 @@
 package org.example.backend.util;
 
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.example.backend.security.JwtAuthenticationException;
+import org.example.backend.security.JwtTokenService;
 import org.springframework.stereotype.Component;
-import jakarta.annotation.Resource;
 
 /**
  * Token 工具类 —— 支持从 Header/参数中提取 Token，
- * 并从 Redis 中解析出对应的用户 ID。
+ * 并从 JWT 中解析出对应的用户 ID。
+ * 保留该门面以便逐步迁移现有 Controller，不再读取 Redis token 键。
  */
 @Component
 public class TokenUtil {
 
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
+    private final JwtTokenService jwtTokenService;
+
+    public TokenUtil(JwtTokenService jwtTokenService) {
+        this.jwtTokenService = jwtTokenService;
+    }
 
     /**
      * 从请求头或请求参数中提取 Token
@@ -28,21 +32,17 @@ public class TokenUtil {
     }
 
     /**
-     * 从 Redis 中解析出 userId
-     * @param token 登录时生成的 token
+     * 从 JWT 中解析 userId
+     * @param token 登录后签发的 JWT
      * @return userId 或 null
      */
     public Long resolveUserIdFromToken(String token) {
         if (token == null || token.isEmpty())
             return null;
 
-        String userIdStr = stringRedisTemplate.opsForValue().get("auth:token:" + token);
-        if (userIdStr == null)
-            return null;
-
         try {
-            return Long.valueOf(userIdStr);
-        } catch (NumberFormatException e) {
+            return jwtTokenService.parseAccessToken(token).userId();
+        } catch (JwtAuthenticationException | IllegalStateException exception) {
             return null;
         }
     }

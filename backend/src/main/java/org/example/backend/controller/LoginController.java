@@ -16,6 +16,7 @@ import org.example.backend.service.PatientService;
 import org.example.backend.service.UserService;
 import org.example.backend.service.AuditLogService;
 import org.example.backend.dto.AuditLogCreateDTO;
+import org.example.backend.security.JwtTokenService;
 import org.springframework.data.redis.core.BoundHashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -25,7 +26,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 @Controller
 @RequestMapping("/api/auth")
@@ -51,6 +51,9 @@ public class LoginController {
 
     @Resource
     private AuditLogService auditLogService;
+
+    @Resource
+    private JwtTokenService jwtTokenService;
 
     @PostMapping("/login")
     @ResponseBody
@@ -113,15 +116,9 @@ public class LoginController {
             }
         }
 
-        // 生成 token（UUID）
-        String token = UUID.randomUUID().toString();
-
-        // 保存 token 到 Redis，设置过期时间（7 天）
-        // 1) token -> userId（校验用）
-        stringRedisTemplate.opsForValue().set("auth:token:" + token, String.valueOf(user.getUserId()), 7,
-                TimeUnit.DAYS);
-        // 2) userId -> token（可用于单点登录或踢下线场景，按需使用）
-        stringRedisTemplate.opsForValue().set("auth:user-token:" + user.getUserId(), token, 7, TimeUnit.DAYS);
+        // JWT is signed and self-contained. Redis remains for captcha and
+        // business caches, but is no longer authentication storage.
+        String token = jwtTokenService.createAccessToken(user.getUserId(), user.getRoleType());
 
         // 构建返回数据
         Map<String, Object> data = new HashMap<>();

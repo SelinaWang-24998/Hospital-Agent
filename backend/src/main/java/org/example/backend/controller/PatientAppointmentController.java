@@ -80,16 +80,15 @@ public class PatientAppointmentController {
                 return Result.error("用户未认证，请前去个人中心认证");
             }
 
-            // 如果 param 中没有 patientId，则根据 userId 查询 patientId
-            if (param.getPatientId() == null) {
-                Patient patient = patientService.getOne(
-                        new QueryWrapper<Patient>().lambda()
-                                .eq(Patient::getUserId, userId));
-                if (patient == null) {
-                    return Result.error("患者信息不存在");
-                }
-                param.setPatientId(patient.getPatientId());
+            // Never trust a patientId supplied by a browser or future Agent.
+            // The authenticated user is the only source of appointment ownership.
+            Patient patient = patientService.getOne(
+                    new QueryWrapper<Patient>().lambda()
+                            .eq(Patient::getUserId, userId));
+            if (patient == null) {
+                return Result.error("患者信息不存在");
             }
+            param.setPatientId(patient.getPatientId());
 
             // 验证必填参数
             if (param.getScheduleId() == null) {
@@ -332,8 +331,16 @@ public class PatientAppointmentController {
      */
     @GetMapping("/list/{patientId}/date")
     public Result<List<Appointment>> getAppointmentsByDate(@PathVariable Long patientId,
-            @RequestParam LocalDate date) {
-        List<Appointment> list = appointmentService.getAppointmentsByPatientIdAndDate(patientId, date);
+            @RequestParam LocalDate date,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestParam(value = "token", required = false) String tokenParam) {
+        Patient currentPatient = resolveCurrentPatient(authHeader, tokenParam);
+        if (currentPatient == null) {
+            return Result.error("token 无效或患者信息不存在");
+        }
+        // Keep the old route for compatibility, but never use its patientId.
+        List<Appointment> list = appointmentService.getAppointmentsByPatientIdAndDate(
+                currentPatient.getPatientId(), date);
         return Result.success(list);
     }
 
@@ -510,15 +517,19 @@ public class PatientAppointmentController {
      * @return 修改结果
      */
     @PutMapping("/update")
-    public Result<Appointment> updateAppointment(@RequestBody AppointmentUpdateParam param) {
+    public Result<Appointment> updateAppointment(@RequestBody AppointmentUpdateParam param,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestParam(value = "token", required = false) String tokenParam) {
         try {
             // 验证必填参数
             if (param.getAppointmentId() == null) {
                 return Result.error("预约ID不能为空");
             }
-            if (param.getPatientId() == null) {
-                return Result.error("患者ID不能为空");
+            Patient currentPatient = resolveCurrentPatient(authHeader, tokenParam);
+            if (currentPatient == null) {
+                return Result.error("token 无效或患者信息不存在");
             }
+            param.setPatientId(currentPatient.getPatientId());
 
             // 验证是否可以修改
             if (!appointmentService.canUpdateAppointment(
@@ -532,8 +543,7 @@ public class PatientAppointmentController {
                 // 返回更新后的预约信息
                 Appointment updatedAppointment = appointmentService.getById(param.getAppointmentId());
 
-                // 无 token，这里直接用传入 patientId 作为 userId 记录
-                recordAudit(param.getPatientId(), "update", "appointment",
+                recordAudit(resolveCurrentUserId(authHeader, tokenParam), "update", "appointment",
                         param.getAppointmentId(),
                         "患者修改预约 newScheduleId=" + param.getNewScheduleId(),
                         null);
@@ -624,8 +634,14 @@ public class PatientAppointmentController {
     @GetMapping("/can-update")
     public Result<Boolean> canUpdateAppointment(
             @RequestParam Long appointmentId,
-            @RequestParam Long patientId) {
-        boolean canUpdate = appointmentService.canUpdateAppointment(appointmentId, patientId);
+            @RequestParam(required = false) Long patientId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestParam(value = "token", required = false) String tokenParam) {
+        Patient currentPatient = resolveCurrentPatient(authHeader, tokenParam);
+        if (currentPatient == null) {
+            return Result.error("token 无效或患者信息不存在");
+        }
+        boolean canUpdate = appointmentService.canUpdateAppointment(appointmentId, currentPatient.getPatientId());
         return Result.success(canUpdate);
     }
 
@@ -639,14 +655,20 @@ public class PatientAppointmentController {
     @GetMapping("/detail")
     public Result<Appointment> getAppointmentDetail(
             @RequestParam Long appointmentId,
-            @RequestParam Long patientId) {
+            @RequestParam(required = false) Long patientId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestParam(value = "token", required = false) String tokenParam) {
+        Patient currentPatient = resolveCurrentPatient(authHeader, tokenParam);
+        if (currentPatient == null) {
+            return Result.error("token 无效或患者信息不存在");
+        }
         Appointment appointment = appointmentService.getById(appointmentId);
 
         if (appointment == null) {
             return Result.error("预约不存在");
         }
 
-        if (!appointment.getPatientId().equals(patientId)) {
+        if (!appointment.getPatientId().equals(currentPatient.getPatientId())) {
             return Result.error("无权查看该预约");
         }
 
@@ -664,19 +686,26 @@ public class PatientAppointmentController {
     @PutMapping("/update-notes")
     public Result<String> updateNotes(
             @RequestParam Long appointmentId,
-            @RequestParam Long patientId,
+            @RequestParam(required = false) Long patientId,
             @RequestParam String notes,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestParam(value = "token", required = false) String tokenParam,
             HttpServletRequest request) {
+
+        Patient currentPatient = resolveCurrentPatient(authHeader, tokenParam);
+        if (currentPatient == null) {
+            return Result.error("token 无效或患者信息不存在");
+        }
 
         AppointmentUpdateParam param = new AppointmentUpdateParam();
         param.setAppointmentId(appointmentId);
-        param.setPatientId(patientId);
+        param.setPatientId(currentPatient.getPatientId());
         param.setNotes(notes);
 
         try {
             boolean success = appointmentService.updateAppointment(param);
             if (success) {
-                recordAudit(patientId, "update", "appointment",
+                recordAudit(resolveCurrentUserId(authHeader, tokenParam), "update", "appointment",
                         appointmentId,
                         "患者修改备注",
                         request);
@@ -701,6 +730,19 @@ public class PatientAppointmentController {
         } catch (Exception e) {
             // 审计失败不影响主流程
         }
+    }
+
+    private Long resolveCurrentUserId(String authHeader, String tokenParam) {
+        return tokenUtil.resolveUserIdFromToken(tokenUtil.extractToken(authHeader, tokenParam));
+    }
+
+    private Patient resolveCurrentPatient(String authHeader, String tokenParam) {
+        Long userId = resolveCurrentUserId(authHeader, tokenParam);
+        if (userId == null) {
+            return null;
+        }
+        return patientService.getOne(new QueryWrapper<Patient>().lambda()
+                .eq(Patient::getUserId, userId));
     }
 
 }

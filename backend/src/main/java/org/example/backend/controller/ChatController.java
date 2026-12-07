@@ -10,10 +10,12 @@ import org.example.backend.service.ChatMessageService;
 import org.example.backend.service.ChatSessionService;
 import org.example.backend.service.PatientService;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
+@Profile("legacy-chat")
 @RequestMapping("/api/chat")
 @RequiredArgsConstructor
 public class ChatController {

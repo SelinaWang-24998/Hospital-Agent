@@ -337,10 +337,7 @@ async function fetchProfile() {
 
   } catch (err) {
     console.error('获取个人信息失败', err)
-    if (err.response?.status === 401) {
-      alert('登录已过期，请重新登录')
-      router.push('/login/patient')
-    } else {
+    if (err.response?.status !== 401) {
       alert('获取个人信息失败，请稍后再试')
     }
   }
