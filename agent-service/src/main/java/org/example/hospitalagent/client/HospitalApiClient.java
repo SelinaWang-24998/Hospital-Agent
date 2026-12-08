@@ -3,6 +3,9 @@ package org.example.hospitalagent.client;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Map;
+import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * The only boundary through which the Agent talks to the hospital system.
@@ -13,15 +16,27 @@ import org.springframework.web.client.RestClient;
 public class HospitalApiClient {
     private final RestClient restClient;
 
+    /** 接收 Spring 配置好的医院 HTTP 客户端。 */
     public HospitalApiClient(RestClient hospitalRestClient) {
         this.restClient = hospitalRestClient;
     }
 
+    /** 兼容性探针：调用医院科室接口并返回原始响应文本。 */
     public String queryDepartments(String userAuthorization) {
         return restClient.get()
                 .uri("/api/departments/all")
                 .header(HttpHeaders.AUTHORIZATION, userAuthorization)
                 .retrieve()
                 .body(String.class);
+    }
+
+    /** 按固定工具提供的路径和参数发起 GET 请求，并转发当前用户 JWT。 */
+    public JsonNode get(String path, Map<String, ?> parameters, String authorization) {
+        var uri = UriComponentsBuilder.fromPath(path);
+        parameters.forEach((key, value) -> uri.queryParam(key, value));
+        return restClient.get().uri(uri.build().encode().toUriString())
+                .headers(headers -> {
+                    if (authorization != null) headers.set(HttpHeaders.AUTHORIZATION, authorization);
+                }).retrieve().body(JsonNode.class);
     }
 }

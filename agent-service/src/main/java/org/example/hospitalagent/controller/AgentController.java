@@ -11,19 +11,22 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/agent")
+/* Agent 基础状态和早期后端联通探针接口。 */
 public class AgentController {
     private final HospitalApiClient hospitalApiClient;
 
+    /** 注入医院 API 客户端。 */
     public AgentController(HospitalApiClient hospitalApiClient) {
         this.hospitalApiClient = hospitalApiClient;
     }
 
+    /** 返回 Agent 服务存活状态。 */
     @GetMapping("/health")
     public ResponseEntity<String> health() {
         return ResponseEntity.ok("hospital-agent-service is running");
     }
 
-    /** Temporary integration probe; this will become query_departments. */
+    /** 早期科室联通探针，后续由正式查询工具替代。 */
     @GetMapping("/integration/departments")
     public ResponseEntity<String> queryDepartments(
             @RequestHeader(value = "Authorization", required = false) String authorization,
