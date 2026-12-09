@@ -46,6 +46,12 @@ public class HospitalReadTools {
                 "doctorId", "deptId", "doctorName", "deptName", "title", "bio");
     }
 
+    /** 查询医生目录用于真实姓名解析；不向 Agent 暴露联系方式。 */
+    public JsonNode doctorDirectory(String authorization) {
+        return project(data("/api/doctor/list", Map.of(), authorization),
+                "doctorId", "deptId", "doctorName", "deptName", "title", "bio");
+    }
+
     /** 查询指定日期范围内可预约的排班和号源。 */
     public JsonNode schedules(Integer deptId, Long doctorId, LocalDate start, LocalDate end, String authorization) {
         if (deptId == null && doctorId == null) bad("请提供 deptId 或 doctorId");

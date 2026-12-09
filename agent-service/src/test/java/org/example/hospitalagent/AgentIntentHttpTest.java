@@ -3,7 +3,10 @@ package org.example.hospitalagent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.hospitalagent.agent.DeepSeekClient;
 import org.example.hospitalagent.config.AgentProperties;
-import org.example.hospitalagent.controller.AgentChatController;
+import org.example.hospitalagent.controller.AgentController;
+import org.example.hospitalagent.agent.AgentQueryService;
+import org.example.hospitalagent.tool.HospitalReadTools;
+import org.example.hospitalagent.client.HospitalApiClient;
 import org.example.hospitalagent.controller.AgentExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +43,10 @@ class AgentIntentHttpTest {
         properties.setDeepseekApiUrl(DEEPSEEK_URL);
         properties.setDeepseekApiKey("test-only");
         var client = new DeepSeekClient(builder.build(), properties, mapper);
-        mvc = MockMvcBuilders.standaloneSetup(new AgentChatController(client))
+        var hospitalBuilder = RestClient.builder().baseUrl("https://hospital.test");
+        var queryService = new AgentQueryService(client,
+                new HospitalReadTools(new HospitalApiClient(hospitalBuilder.build())));
+        mvc = MockMvcBuilders.standaloneSetup(new AgentController(client, queryService))
                 .setControllerAdvice(new AgentExceptionHandler())
                 .build();
     }
