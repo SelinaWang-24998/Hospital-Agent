@@ -5,14 +5,14 @@
       <article v-for="turn in turns" :key="turn.key">
         <p class="question">{{ turn.question }}</p>
         <p>{{ turn.reply }}</p>
+        <button v-if="turn.schedules" :disabled="busy" @click="picker = turn">选择号源</button>
         <ul v-if="turn.rows.length">
           <li v-for="(row, index) in turn.rows" :key="row.scheduleId || index">
             <strong>{{ row.deptName }} {{ row.doctorName }} {{ row.doctorTitle || row.title }}</strong>
             <span>{{ row.workDate || row.appointmentTime }} {{ row.timeSlotName }} {{ row.appointmentTypeName }} {{ row.roomName || row.room }}</span>
             <template v-if="row.scheduleId">
               <span>余 {{ row.availableSlots }} 个号<span v-if="row.fee != null"> · 挂号费 ¥{{ row.fee }}</span></span>
-              <button v-if="row.confirmToken && !row.used" :disabled="busy" @click="confirm(row)">确认预约并去支付</button>
-              <button v-else-if="row.appointmentId && !row.paid" @click="openPayment(row)">继续支付</button>
+              <button v-if="row.appointmentId && !row.paid" @click="openPayment(row)">继续支付</button>
               <small v-else-if="row.paid">支付成功</small>
               <RouterLink v-else-if="!loggedIn()" to="/login/patient">登录后预约</RouterLink>
             </template>
@@ -25,6 +25,8 @@
       <input v-model="question" aria-label="预约查询" placeholder="输入科室、医生或就诊日期" />
       <button :disabled="busy || !question.trim()">发送</button>
     </form>
+    <SchedulePicker v-if="picker" :rows="picker.schedules" :busy="busy" :logged-in="loggedIn()"
+      @close="picker = null" @confirm="confirm" />
     <Payment :visible="!!paying" :appointment-id="paying?.appointmentId" @close="paying = null"
       @payment-success="paid" />
   </section>
@@ -34,11 +36,13 @@
 import { ref, nextTick } from 'vue'
 import axios from 'axios'
 import Payment from './Payment.vue'
+import SchedulePicker from './SchedulePicker.vue'
 
 const question = ref('')
 const turns = ref([])
 const busy = ref(false)
 const paying = ref(null)
+const picker = ref(null)
 const thread = ref(null)
 function loggedIn() { return !!localStorage.getItem('token') }
 function options() {
@@ -56,6 +60,12 @@ async function send() {
     const { data } = await axios.post('/api/agent/chat', { message }, options())
     turn.reply = data.reply.replace('，详情见 data', '')
     turn.rows = data.status === 'needs_clarification' ? data.candidates : data.data
+    if (data.intent === 'query_available_schedules' && data.status === 'completed' && turn.rows.length) {
+      turn.schedules = turn.rows
+      turn.rows = []
+      turn.reply = `共找到 ${turn.schedules.length} 条可预约排班。`
+      picker.value = turn
+    }
   } catch (e) {
     turn.reply = e.response?.data?.message || '查询失败，请稍后重试。'
   } finally {
@@ -67,13 +77,16 @@ async function send() {
 
 // 点击只消费当前号源的一次性凭证，返回订单后直接打开医院支付组件。
 async function confirm(row) {
-  if (busy.value || row.used) return
+  if (busy.value || row.used || !row.confirmToken) return
+  const turn = picker.value
   busy.value = true
   row.used = true
   try {
     const { data } = await axios.post('/api/agent/appointments/confirm', { confirmToken: row.confirmToken }, options())
     if (!data.appointmentId) throw new Error('missing appointment')
     row.appointmentId = data.appointmentId
+    turn.rows.push(row)
+    picker.value = null
     openPayment(row)
   } catch (e) {
     row.notice = e.response?.data?.message || '预约结果待核实，请查看我的预约。'
