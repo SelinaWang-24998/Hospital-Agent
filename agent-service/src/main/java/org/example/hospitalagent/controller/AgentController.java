@@ -26,7 +26,7 @@ public class AgentController {
         return ResponseEntity.ok("hospital-agent-service is running");
     }
 
-    /** 早期科室联通探针，后续由正式查询工具替代。 */
+    /* 早期科室联通探针，现由正式只读工具替代；暂时注释保留便于回溯。
     @GetMapping("/integration/departments")
     public ResponseEntity<String> queryDepartments(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -38,4 +38,5 @@ public class AgentController {
 
         return ResponseEntity.ok(hospitalApiClient.queryDepartments(authorization));
     }
+    */
 }
