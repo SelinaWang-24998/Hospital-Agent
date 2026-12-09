@@ -11,13 +11,15 @@
             </svg>
           </button>
           <div class="header-content">
-            <h2>智能问诊助手</h2>
-            <p>描述您的症状，AI 智能助手为您提供专业分诊建议</p>
+            <h2>智能问诊</h2>
+            <button class="mode-btn" :aria-pressed="bookingMode" @click="bookingMode = true">预约挂号</button>
+            <button class="mode-btn" :aria-pressed="!bookingMode" @click="bookingMode = false">症状咨询</button>
           </div>
         </div>
         
         <!-- Messages Area -->
-        <div class="messages" ref="messagesContainer">
+        <AgentBooking v-show="bookingMode" />
+        <div v-show="!bookingMode" class="messages" ref="messagesContainer">
           <div v-for="(msg, index) in messages" :key="index" :class="['message-row', msg.role]">
             <div class="avatar">
               <span v-if="msg.role === 'model'">🤖</span>
@@ -52,7 +54,7 @@
         </div>
 
         <!-- Input Area -->
-        <div class="input-area">
+        <div v-show="!bookingMode" class="input-area">
           <div class="input-wrapper">
             <textarea 
               v-model="userInput" 
@@ -78,6 +80,8 @@ import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import Navigation from '@/components/Navigation.vue'
+import AgentBooking from '@/components/AgentBooking.vue'
+const bookingMode = ref(true)
 
 const router = useRouter()
 const messages = ref([
@@ -210,6 +214,8 @@ const goToRegistration = (departmentName) => {
 </script>
 
 <style scoped>
+.mode-btn { margin: 6px 8px 0 0; padding: 6px 12px; background: white; border: 1px solid #ccd4df; border-radius: 8px; cursor: pointer; }
+.mode-btn[aria-pressed=true] { background: #e4f1ff; color: #164c82; border-color: #89b5da; }
 .page-container {
   min-height: 100vh;
   background-color: #f3f4f6;

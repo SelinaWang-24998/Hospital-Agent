@@ -79,7 +79,9 @@ public class AppointmentServiceImpl implements AppointmentService {
     public Appointment createAppointmentByPatient(AppointmentCreateParam param) {
 
         //检查用户状态是否被禁止
-        Patient patient = patientMapper.selectById(param.getPatientId());
+        // 在首次普通读取前锁定患者，使并发预约依次检查重复挂号和时段冲突。
+        Patient patient = patientMapper.selectOne(new QueryWrapper<Patient>()
+                .eq("patient_id", param.getPatientId()).last("FOR UPDATE"));
         if (patient == null) {
             throw new RuntimeException("患者信息不存在");
         }
@@ -111,12 +113,19 @@ public class AppointmentServiceImpl implements AppointmentService {
         // 检查抢号间隔（必须距离上次预约至少1分钟）
         checkBookingInterval(param.getPatientId());
         // 1. 验证排班是否存在
-        Schedule schedule = scheduleMapper.selectById(param.getScheduleId());
+        Schedule schedule = scheduleMapper.selectOne(new QueryWrapper<Schedule>()
+                .eq("schedule_id", param.getScheduleId()).last("FOR UPDATE"));
         if (schedule == null) {
             throw new RuntimeException("排班不存在");
         }
 
         // 2. 验证排班状态
+        if (schedule.getWorkDate().isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))) {
+            throw new RuntimeException("排班已过期，请重新选择");
+        }
+        if (param.getExpectedSchedule() != null && !param.getExpectedSchedule().matches(schedule)) {
+            throw new RuntimeException("排班已变更，请重新选择");
+        }
         if (!"open".equals(schedule.getStatus())) {
             throw new RuntimeException("该排班已停诊，无法预约");
         }
@@ -178,6 +187,10 @@ public class AppointmentServiceImpl implements AppointmentService {
         AppointmentType appointmentType = appointmentTypeMapper.selectById(schedule.getAppointmentTypeId());
         if (appointmentType == null) {
             throw new RuntimeException("号别类型不存在");
+        }
+        var preview = param.getExpectedSchedule();
+        if (preview != null && preview.fee() != null && preview.fee().compareTo(appointmentType.getFee()) != 0) {
+            throw new RuntimeException("挂号费用已变更，请重新查询");
         }
 
 //        // 6. 生成排队号（当前已预约数 + 1）

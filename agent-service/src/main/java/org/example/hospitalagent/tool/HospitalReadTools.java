@@ -71,7 +71,7 @@ public class HospitalReadTools {
         return project(data("/api/patient/schedules/available", params, authorization),
                 "scheduleId", "doctorId", "doctorName", "doctorTitle", "deptId", "deptName",
                 "roomId", "roomName", "workDate", "timeSlot", "timeSlotName", "appointmentTypeId",
-                "appointmentTypeName", "availableSlots", "status");
+                "appointmentTypeName", "availableSlots", "status", "fee");
     }
 
     /** 查询当前 JWT 对应患者的预约记录。 */

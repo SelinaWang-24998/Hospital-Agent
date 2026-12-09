@@ -23,6 +23,7 @@ public class ScheduleDetailVO {
     private String timeSlotName; // 上午/下午/晚上
     private Integer appointmentTypeId;
     private String appointmentTypeName; // 号别名称
+    private java.math.BigDecimal fee; // 挂号原价，实际应付金额由预约接口计算
     private Integer maxSlots;
     private Integer availableSlots;
     private Integer bookedSlots; // 已预约数

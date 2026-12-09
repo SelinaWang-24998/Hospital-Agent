@@ -55,7 +55,8 @@ class AgentConversationHttpTest {
         var service = new AgentQueryService(new DeepSeekClient(modelBuilder.build(), properties, mapper),
                 new HospitalReadTools(new HospitalApiClient(hospitalBuilder.build())));
         mvc = MockMvcBuilders.standaloneSetup(new AgentController(
-                new DeepSeekClient(modelBuilder.build(), properties, mapper), service))
+                new DeepSeekClient(modelBuilder.build(), properties, mapper), service,
+                new org.example.hospitalagent.controller.BookingConfirmations(new HospitalApiClient(hospitalBuilder.build()))))
                 .setControllerAdvice(new AgentExceptionHandler()).build();
     }
 
@@ -83,6 +84,31 @@ class AgentConversationHttpTest {
     }
 
     private void verify() { model.verify(); hospital.verify(); }
+
+    @Test void onlyTheSelectingPatientCanConfirmOnce() throws Exception {
+        intent("query_available_schedules", "{\"doctorKeyword\":\"李华\"}");
+        hospital("/api/doctor/list", DOCTORS);
+        LocalDate day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String row = "{\"scheduleId\":9,\"deptId\":20,\"doctorId\":33,\"appointmentTypeId\":1,\"workDate\":\"" + day
+                + "\",\"timeSlot\":0,\"status\":\"open\",\"availableSlots\":1}";
+        hospital("/api/patient/schedules/available?doctorId=33&startDate=" + day + "&endDate=" + day.plusDays(6), "[" + row + "]");
+        hospital("/api/patient/schedules/9", row);
+        hospital.expect(requestTo("https://hospital.test/api/patient/appointment/create"))
+                .andExpect(header("Authorization", "Bearer patient-a"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.scheduleId").value(9))
+                .andRespond(withSuccess("{\"code\":200,\"data\":{\"appointmentId\":123}}", MediaType.APPLICATION_JSON));
+        String key = mapper.readTree(chat("Bearer patient-a").andReturn().getResponse().getContentAsByteArray())
+                .at("/data/0/confirmToken").textValue();
+        String body = mapper.createObjectNode().put("confirmToken", key).toString();
+        var endpoint = "/api/agent/appointments/confirm";
+        mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization","Bearer patient-b"))
+                .andExpect(status().isConflict());
+        mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization","Bearer patient-a"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.appointmentId").value(123));
+        mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization","Bearer patient-a"))
+                .andExpect(status().isConflict());
+        verify();
+    }
 
     @Test void listsRealDepartments() throws Exception {
         intent("query_departments", "{}");

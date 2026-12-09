@@ -23,10 +23,12 @@ public class AgentController {
     private final AgentQueryService queryService;
 
     /** 注入模型客户端和只读查询编排服务。 */
-    public AgentController(DeepSeekClient deepSeekClient, AgentQueryService queryService) {
+    public AgentController(DeepSeekClient deepSeekClient, AgentQueryService queryService, BookingConfirmations bookings) {
         this.deepSeekClient = deepSeekClient;
         this.queryService = queryService;
+        this.bookings = bookings;
     }
+    private final BookingConfirmations bookings;
 
     /** 返回 Agent 服务存活状态。 */
     @GetMapping("/health")
@@ -40,8 +42,18 @@ public class AgentController {
     public AgentQueryService.ChatResult chat(@Valid @RequestBody Request request,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         validateMessage(request.message());
-        return queryService.query(request.message(), authorization);
+        var result = queryService.query(request.message(), authorization);
+        bookings.attach(result, authorization);
+        return result;
     }
+
+    /** 只有点击具体排班的确认按钮才提交医院创建接口。 */
+    @PostMapping("/appointments/confirm")
+    public Map<String, Object> confirm(@Valid @RequestBody Confirmation request,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        return Map.of("code", 200, "appointmentId", bookings.confirm(request.confirmToken(), authorization));
+    }
+    public record Confirmation(@NotBlank String confirmToken) {}
 
     /** 内部诊断入口：只返回模型识别结果，不调用医院查询工具。 */
     @PostMapping(value = "/intent", consumes = MediaType.APPLICATION_JSON_VALUE,

@@ -26,11 +26,21 @@ services:
       - verification_uploads:/data/uploads/verifications
     restart: unless-stopped
 
+  agent:
+    build: ./agent-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      AGENT_HOSPITALBASEURL: http://backend:8080
+      AGENT_DEEPSEEKAPIKEY: ${DEEPSEEK_API_KEY:-}
+    restart: unless-stopped
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.prod
     depends_on:
+      agent:
+        condition: service_started
       backend:
         condition: service_started
     ports:

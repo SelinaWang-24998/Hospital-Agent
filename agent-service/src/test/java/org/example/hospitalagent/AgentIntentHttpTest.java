@@ -46,7 +46,8 @@ class AgentIntentHttpTest {
         var hospitalBuilder = RestClient.builder().baseUrl("https://hospital.test");
         var queryService = new AgentQueryService(client,
                 new HospitalReadTools(new HospitalApiClient(hospitalBuilder.build())));
-        mvc = MockMvcBuilders.standaloneSetup(new AgentController(client, queryService))
+        mvc = MockMvcBuilders.standaloneSetup(new AgentController(client, queryService,
+                new org.example.hospitalagent.controller.BookingConfirmations(new HospitalApiClient(hospitalBuilder.build()))))
                 .setControllerAdvice(new AgentExceptionHandler())
                 .build();
     }

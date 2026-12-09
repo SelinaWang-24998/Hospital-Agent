@@ -38,7 +38,8 @@ public class DeepSeekClient {
               单日查询的两个日期相同。用户没有说日期时省略两个字段，不自行填写。
             - query_appointment_records：查询本人已经预约或挂过的号，包括预约时间、状态、以及历史记录。
               parameters 为 {}。用户询问已预约时间时属于此类，查询未来可预约时间属于号源。
-            - unknown：单纯描述症状或寻求诊断治疗、要求提交/取消/修改预约、支付、查询医院其他设施，或无法判断。
+            用户表达想挂号或新建预约（如“帮我挂明天内科的号”）也归为 query_available_schedules，供用户选择实际号源。
+            - unknown：单纯描述症状或寻求诊断治疗、要求取消/修改预约、支付、查询医院其他设施，或无法判断。
               单纯描述症状时可提取 symptom，并在 reply 中询问是否想了解挂哪个科。其他情况 parameters 为 {}。
 
             仅返回 JSON 对象，格式为 {"intent":"...","parameters":{},"reply":"简短中文回应"}。

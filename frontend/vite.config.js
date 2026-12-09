@@ -23,6 +23,7 @@ export default defineConfig({
     //secure: false,
     port: 5173, // 默认是 5173，可以改
     proxy: {
+      '/api/agent': { target: 'http://127.0.0.1:8090', changeOrigin: true },
       '/api': {
         target: 'https://localhost:8443', // Spring Boot 后端地址
         changeOrigin: true,

@@ -532,6 +532,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         AppointmentType appointmentType = appointmentTypeMapper.selectById(schedule.getAppointmentTypeId());
         if (appointmentType != null) {
             vo.setAppointmentTypeName(appointmentType.getTypeName());
+            vo.setFee(appointmentType.getFee());
         }
 
         return vo;

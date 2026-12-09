@@ -48,12 +48,15 @@ public class AgentQueryService {
             try {
                 String from = text(intent.parameters(), "startDate", parameters);
                 String to = text(intent.parameters(), "endDate", parameters);
-                start = from == null ? today : LocalDate.parse(from);
-                end = to == null ? start.plusDays(6) : LocalDate.parse(to);
-                if (to == null && end.isAfter(today.plusDays(29))) end = today.plusDays(29);
-                if (start.isBefore(today) || end.isBefore(start) || end.isAfter(today.plusDays(29))) {
+                LocalDate requestedStart = from == null ? today : LocalDate.parse(from);
+                LocalDate requestedEnd = to == null ? requestedStart.plusDays(6) : LocalDate.parse(to);
+                LocalDate latest = today.plusDays(29);
+                if (requestedEnd.isBefore(requestedStart) || requestedEnd.isBefore(today)
+                        || requestedStart.isAfter(latest)) {
                     return clarify(kind, parameters, "请提供今天起30天内的查询日期，结束日期不能早于开始日期。", List.of());
                 }
+                start = requestedStart.isBefore(today) ? today : requestedStart;
+                end = requestedEnd.isAfter(latest) ? latest : requestedEnd;
             } catch (DateTimeParseException ex) {
                 return clarify(kind, parameters, "请明确查询日期，例如“明天”或 YYYY-MM-DD。", List.of());
             }

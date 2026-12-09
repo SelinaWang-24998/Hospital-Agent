@@ -39,4 +39,12 @@ public class HospitalApiClient {
                     if (authorization != null) headers.set(HttpHeaders.AUTHORIZATION, authorization);
                 }).retrieve().body(JsonNode.class);
     }
+
+    /** 提交已确认的排班，仅由医院通过当前凭证确定患者身份。 */
+    public JsonNode createAppointment(int scheduleId, JsonNode expected, String authorization) {
+        return restClient.post().uri("/api/patient/appointment/create")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
+                .body(Map.of("scheduleId", scheduleId, "expectedSchedule", expected))
+                .retrieve().body(JsonNode.class);
+    }
 }
