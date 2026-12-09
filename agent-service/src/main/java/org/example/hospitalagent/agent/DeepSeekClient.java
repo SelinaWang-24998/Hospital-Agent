@@ -69,11 +69,27 @@ public class DeepSeekClient {
 
     /** 将用户原文交给 DeepSeek，通过响应结构校验后返回分类。 */
     public IntentResult analyze(String message) {
+        return analyze(message, null);
+    }
+
+    public IntentResult analyze(String message, ChatContext context) {
         String apiKey = properties.getDeepseekApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("未配置 DEEPSEEK_API_KEY");
         }
         String system = INTENT_PROMPT.formatted(LocalDate.now(HOSPITAL_ZONE));
+        system += """
+
+                本人预约记录的数量用正整数 limit 表达。明确要求全部时提取 recordView="all"。
+                承接上一轮预约记录说“继续”“好”“下一条”时提取 recordView="next"。
+                查号明确表示整个科室都查、所有分科均可时提取 includeChildren=true。
+                若消息带 previousQuery，只将它作为上轮业务条件。根据本轮 message 判断是补充、修改还是新话题。
+                承接查号追问时维持 query_available_schedules 及仍适用的日期条件，将所选分科作为 departmentKeyword。
+                如果用户说“第二个”，按 choices 的顺序解析。新话题只用新问题中的条件。
+                """;
+        if (context != null) {
+            message = mapper.valueToTree(Map.of("previousQuery", context.modelFields(), "message", message)).toString();
+        }
         Map<String, Object> body = Map.of(
                 "model", properties.getDeepseekModel(),
                 "temperature", 0,
@@ -88,6 +104,22 @@ public class DeepSeekClient {
     }
 
     /** 校验模型的意图白名单和 JSON 字段类型。 */
+    JsonNode chatStep(List<JsonNode> messages, List<Map<String,Object>> tools, boolean allowTools) {
+        if (properties.getDeepseekApiKey().isBlank()) throw new IllegalStateException("未配置 DEEPSEEK_API_KEY");
+        var body = new java.util.LinkedHashMap<String,Object>();
+        body.put("model", properties.getDeepseekModel());
+        body.put("messages", messages);
+        body.put("temperature", 0);
+        body.put("tools", tools);
+        body.put("tool_choice", allowTools ? "auto" : "none");
+        JsonNode response = client.post().uri(properties.getDeepseekApiUrl())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + properties.getDeepseekApiKey())
+                .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
+        if (response == null || !response.at("/choices/0/message").isObject())
+            throw new RestClientException("模型未返回对话内容");
+        return response.at("/choices/0/message");
+    }
+
     private IntentResult parseResult(JsonNode root) {
         String content = root == null ? "" : root.path("choices").path(0).path("message").path("content").asText("");
         if (content.isBlank()) {

@@ -25,14 +25,17 @@ public class AgentQueryService {
         this.tools = tools;
     }
 
-    /** 无会话状态；所有身份来自本次 HTTP 请求，模型提供的 ID 和凭证一律不用。 */
-    public ChatResult query(String message, String authorization) {
-        IntentResult intent = model.analyze(message);
+    /** 使用上一轮条件理解追问，所有医院查询仍使用本次请求的凭证。 */
+    public ChatResult query(String message, String authorization, ChatContext context) {
+        return new ToolConversation(model, this).run(message, authorization, context);
+    }
+
+    ChatResult execute(IntentResult intent, String authorization, ChatContext context) {
         ObjectNode parameters = JsonNodeFactory.instance.objectNode();
         String kind = intent.intent();
         if (kind.equals("unknown")) return clarify(kind, parameters, intent.reply(), List.of());
         if (kind.equals("query_appointment_records")) {
-            return completed(kind, parameters, tools.appointments(authorization), "预约记录");
+            return appointmentPage(intent, context, authorization);
         }
         if (!Set.of("query_departments", "query_doctors", "query_available_schedules").contains(kind)) {
             return clarify("unknown", parameters, "请说明要查询的科室、医生、号源或本人预约记录。", List.of());
@@ -69,7 +72,7 @@ public class AgentQueryService {
             List<JsonNode> catalog = flatten(tree);
             if (department == null) {
                 if (symptom != null) {
-                    return clarify(kind, parameters, "已获取本院科室。当前查询工具不能仅凭症状确定就诊科室，请咨询导诊后提供科室名称。", catalog);
+                    return clarify(kind, parameters, "已获取本院导诊候选科室，请结合用户描述选择相关科室并排序。", catalog);
                 }
                 return completed(kind, parameters, tree, "科室（包含下属科室）");
             }
@@ -82,6 +85,14 @@ public class AgentQueryService {
             parameters.put("deptId", id(selected, "deptId").intValue());
             parameters.put("departmentKeyword", selected.path("deptName").asText());
             if (kind.equals("query_departments")) return completed(kind, parameters, array(List.of(selected)), "科室（包含下属科室）");
+            if (kind.equals("query_available_schedules") && doctor == null && selected.path("children").size() > 0
+                    && !intent.parameters().path("includeChildren").asBoolean(false)) {
+                List<JsonNode> children = new ArrayList<>();
+                parameters.put("chooseSubdepartment", true);
+                selected.path("children").forEach(children::add);
+                return clarify(kind, parameters, "您想挂" + selected.path("deptName").asText()
+                        + "的哪个分科？可以选择下方科室，也可以回复“全部分科”。", children);
+            }
             departmentScope = flatten(array(List.of(selected)));
         }
 
@@ -126,6 +137,45 @@ public class AgentQueryService {
             }
         }
         return completed(kind, parameters, schedules, "可预约排班");
+    }
+
+    /** 在本人预约中先筛选并按所选时序排列，再应用游标与数量。 */
+    private ChatResult appointmentPage(IntentResult intent, ChatContext context, String auth) {
+        JsonNode all = tools.appointments(auth);
+        String view = intent.parameters().path("recordView").asText("recent");
+        boolean next = "next".equals(view) && context != null && intent.intent().equals(context.intent());
+        AppointmentFilter filter = AppointmentFilter.from(intent.parameters(), next ? context : null, view);
+        List<JsonNode> records = filter.select(all, LocalDate.now(ZoneId.of("Asia/Shanghai")));
+        int total = records.size();
+        ObjectNode page = JsonNodeFactory.instance.objectNode().put("total", total);
+        filter.describe(page, all);
+        int start = 0;
+        if (next && filter.matches(context) && context.afterAppointmentId() != null) {
+            for (int i = 0; i < total; i++) {
+                if (records.get(i).path("appointmentId").asLong() == context.afterAppointmentId()) {
+                    start = i + 1;
+                    break;
+                }
+            }
+        }
+        JsonNode requested = intent.parameters().get("limit");
+        int limit = next && context.limit() != null ? context.limit() : 1;
+        if (requested != null) {
+            if (!requested.isIntegralNumber() || !requested.canConvertToInt() || requested.intValue() < 1)
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "预约记录数量必须为正整数");
+            limit = requested.intValue();
+        }
+        int end = "all".equals(view) ? total : start + Math.min(total - start, limit);
+        page.put("limit", limit).put("shown", end - start).put("remaining", total - end)
+                .put("nextCount", Math.min(limit, total - end));
+        boolean more = end < total;
+        page.put("hasMore", more);
+        if (end > 0) page.set("afterAppointmentId", records.get(end - 1).path("appointmentId"));
+        String reply = "本次条件下共有 " + total + " 条预约记录。";
+        if (start < end) reply += "本次展示第 " + (start + 1) + " 至 " + end + " 条。";
+        if (start == total && total > 0) reply += "您已经看完了。";
+        return new ChatResult(200, "completed", intent.intent(), page, reply,
+                array(records.subList(start, end)), array(List.of()));
     }
 
     /** 参数仅接受字符串，不使用模型生成的 ID、URL、身份或工具名。 */
@@ -181,5 +231,10 @@ public class AgentQueryService {
 
     /** data 仅存已完成查询的数据；候选项和追问单独返回。 */
     public record ChatResult(int code, String status, String intent, JsonNode parameters,
-                             String reply, JsonNode data, JsonNode candidates) {}
+                             String reply, JsonNode data, JsonNode candidates, List<String> options,
+                             List<ChatResult> related) {
+        ChatResult(int code, String status, String intent, JsonNode parameters, String reply, JsonNode data, JsonNode candidates) {
+            this(code, status, intent, parameters, reply, data, candidates, List.of(), List.of());
+        }
+    }
 }

@@ -5,7 +5,11 @@ import bgImage from '@/assets/images/bg.jpg'
 
 <template>
   <div class="bg-image" :style="{ backgroundImage: `url(${bgImage})` }"></div>
-      <RouterView />
+  <RouterView v-slot="{ Component, route }">
+    <KeepAlive :include="route.name === 'AIConsultation' || (route.name === 'doctorSchedule' && route.query.from === 'consultation') ? ['AIConsultation'] : []">
+      <component :is="Component" />
+    </KeepAlive>
+  </RouterView>
 </template>
 
 

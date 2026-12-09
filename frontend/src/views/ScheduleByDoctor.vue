@@ -4,12 +4,13 @@
     <div class="doctor-wrapper">
       <div class="header-section">
         <div class="breadcrumb">
-          <router-link to="/department" class="back-link">
+          <router-link :to="route.query.from === 'consultation' ? '/consultation' : '/department'" custom v-slot="{ href, navigate }">
+          <a :href="href" class="back-link" @click="returnToConsultation($event, navigate)">
             <svg xmlns="https://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="15 18 9 12 15 6"></polyline>
             </svg>
             返回
-          </router-link>
+          </a></router-link>
           <span class="separator">/</span>
           <router-link :to="`/departmentSchedule?deptId=${doctorInfo.deptId}&deptName=${doctorInfo.deptName}`" class="dept-link">
             {{ doctorInfo.deptName }}
@@ -188,12 +189,21 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import Navigation from '@/components/Navigation.vue'
 import Payment from '@/components/Payment.vue'
 
 const route = useRoute()
+const router = useRouter()
+// 来自智能问诊时弹出本次导航，重用仍在内存中的原对话。
+function returnToConsultation(event, navigate) {
+  if (route.query.from === 'consultation' && window.history.state?.back?.split('?')[0] === '/consultation'
+      && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault()
+    router.back()
+  } else navigate(event)
+}
 const navRef = ref(null)
 const navHeight = ref(110)
 const doctorId = ref(route.query.doctorId)

@@ -42,8 +42,9 @@ public class AgentController {
     public AgentQueryService.ChatResult chat(@Valid @RequestBody Request request,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         validateMessage(request.message());
-        var result = queryService.query(request.message(), authorization);
+        var result = queryService.query(request.message(), authorization, request.context());
         bookings.attach(result, authorization);
+        result.related().forEach(part -> bookings.attach(part, authorization));
         return result;
     }
 
@@ -73,7 +74,7 @@ public class AgentController {
         }
     }
 
-    public record Request(@NotBlank String message) {}
+    public record Request(@NotBlank String message, @Valid org.example.hospitalagent.agent.ChatContext context) {}
 
     /* 早期科室联通探针，现由正式只读工具替代；暂时注释保留便于回溯。
     @GetMapping("/integration/departments")

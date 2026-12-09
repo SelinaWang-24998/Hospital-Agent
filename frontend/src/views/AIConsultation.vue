@@ -31,7 +31,7 @@
                 <span></span><span></span><span></span>
               </div>
               <!-- Text Content -->
-              <div v-else class="bubble" v-html="formatMessage(msg.content)"></div>
+              <div v-else class="bubble"><ReplyText :content="msg.content" /></div>
               
               <!-- Report Card (Only for model) -->
               <div v-if="msg.report" class="report-card">
@@ -81,6 +81,7 @@ import { useRouter } from 'vue-router'
 import axios from 'axios'
 import Navigation from '@/components/Navigation.vue'
 import AgentBooking from '@/components/AgentBooking.vue'
+import ReplyText from '@/components/ReplyText.vue'
 const bookingMode = ref(true)
 
 const router = useRouter()
@@ -137,10 +138,6 @@ const scrollToBottom = async () => {
   if (messagesContainer.value) {
     messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
   }
-}
-
-const formatMessage = (content) => {
-  return content.replace(/\n/g, '<br>')
 }
 
 const sendMessage = async () => {
