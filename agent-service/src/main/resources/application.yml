@@ -1,6 +1,8 @@
 spring:
   application:
     name: hospital-agent-service
+  profiles:
+    active: local
 
 server:
   port: 8090
@@ -11,11 +13,7 @@ server:
       force: true
 
 agent:
-  hospital-base-url: ${HOSPITAL_BASE_URL:https://localhost:8443}
-
-# The DeepSeek key will be added through an environment variable in the next
-# step. It is intentionally not stored in this repository.
-deepseek:
-  api-url: ${DEEPSEEK_API_URL:https://api.deepseek.com/chat/completions}
-  model: ${DEEPSEEK_MODEL:deepseek-chat}
-  api-key: ${DEEPSEEK_API_KEY:}
+  hospital-base-url: https://localhost:8443
+  deepseek-api-url: https://api.deepseek.com/chat/completions
+  deepseek-model: deepseek-flash
+  deepseek-api-key: ""

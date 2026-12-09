@@ -1,0 +1,9 @@
+agent:
+  hospital-base-url: https://localhost:8443
+  deepseek-api-url: https://api.deepseek.com/chat/completions
+  deepseek-model: deepseek-flash
+  deepseek-api-key: 填写你自己的 DeepSeek API Key
+  http-proxy:
+    enabled: true
+    host: 127.0.0.1
+    port: 7890
