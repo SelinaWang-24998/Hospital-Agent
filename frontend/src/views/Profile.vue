@@ -90,7 +90,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
 import Navigation from '@/components/Navigation.vue'
 import ProfileInfo from '@/components/PersonalInfo.vue'
 import ProfileAppointments from '@/components/MyAppointments.vue'
@@ -99,6 +100,10 @@ import ProfileMedicalRecords from '@/components/MyMedicalRecords.vue'
 
 // tab 管理
 const activeTab = ref('info')
+const route = useRoute()
+watch(() => route.query.tab, tab => {
+  activeTab.value = ['appointment', 'waitlist', 'medical'].includes(tab) ? tab : 'info'
+}, { immediate: true })
 
 // 导航栏高度管理
 const navRef = ref(null)

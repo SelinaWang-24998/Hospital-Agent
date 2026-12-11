@@ -12,9 +12,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.math.BigDecimal;
 import java.util.*;
 
-/** LLM 负责理解，服务端只从真实目录解析实体并执行白名单只读工具。 */
+/** 根据模型意图查询医院数据，生成患者可以选择的业务记录。 */
 @Service
 public class AgentQueryService {
     private final DeepSeekClient model;
@@ -37,7 +38,28 @@ public class AgentQueryService {
         if (kind.equals("query_appointment_records")) {
             return appointmentPage(intent, context, authorization);
         }
-        if (!Set.of("query_departments", "query_doctors", "query_available_schedules").contains(kind)) {
+        switch (kind) {
+            case "manage_appointments":
+                return appointmentActions(intent, parameters, authorization);
+            case "query_waitlist_records":
+                return completed(kind, parameters, tools.waitlist(authorization), "候补记录");
+            case "query_notifications":
+                return completed(kind, parameters, tools.notifications(authorization), "本人通知");
+            case "query_fees":
+                return completed(kind, parameters, tools.fees(authorization), "挂号费标准");
+            case "open_patient_page":
+                String page = text(intent.parameters(), "page", parameters);
+                if (page == null || !ToolConversation.PATIENT_PAGES.contains(page)) {
+                    return clarify(kind, parameters.removeAll(), "请说明需要打开的患者服务。", List.of());
+                }
+                return new ChatResult(200, "completed", kind, parameters, "已提供相关页面入口。", array(List.of()), array(List.of()));
+            default:
+                break;
+        }
+        boolean waitlist = kind.equals("query_waitlist_schedules");
+        boolean isSchedule = waitlist || kind.equals("query_available_schedules");
+        boolean checkDoctorAvailability = kind.equals("query_doctors") || isSchedule;
+        if (!isSchedule && !Set.of("query_departments", "query_doctors").contains(kind)) {
             return clarify("unknown", parameters, "请说明要查询的科室、医生、号源或本人预约记录。", List.of());
         }
 
@@ -46,14 +68,14 @@ public class AgentQueryService {
         String symptom = text(intent.parameters(), "symptom", parameters);
         LocalDate start = null;
         LocalDate end = null;
-        if (kind.equals("query_available_schedules")) {
+        if (checkDoctorAvailability) {
             LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
             try {
                 String from = text(intent.parameters(), "startDate", parameters);
                 String to = text(intent.parameters(), "endDate", parameters);
                 LocalDate requestedStart = from == null ? today : LocalDate.parse(from);
                 LocalDate requestedEnd = to == null ? requestedStart.plusDays(6) : LocalDate.parse(to);
-                LocalDate latest = today.plusDays(29);
+                LocalDate latest = today.plusDays(6);
                 if (requestedEnd.isBefore(requestedStart) || requestedEnd.isBefore(today)
                         || requestedStart.isAfter(latest)) {
                     return clarify(kind, parameters, "请提供今天起30天内的查询日期，结束日期不能早于开始日期。", List.of());
@@ -85,7 +107,7 @@ public class AgentQueryService {
             parameters.put("deptId", id(selected, "deptId").intValue());
             parameters.put("departmentKeyword", selected.path("deptName").asText());
             if (kind.equals("query_departments")) return completed(kind, parameters, array(List.of(selected)), "科室（包含下属科室）");
-            if (kind.equals("query_available_schedules") && doctor == null && selected.path("children").size() > 0
+            if (isSchedule && doctor == null && selected.path("children").size() > 0
                     && !intent.parameters().path("includeChildren").asBoolean(false)) {
                 List<JsonNode> children = new ArrayList<>();
                 parameters.put("chooseSubdepartment", true);
@@ -97,6 +119,9 @@ public class AgentQueryService {
         }
 
         if (department == null && doctor == null) {
+            if (waitlist) {
+                return completed(kind, parameters, tools.waitlistSchedules(null, null, start, end, authorization), "已满排班");
+            }
             return clarify(kind, parameters, "请提供要查询的科室名称或医生姓名。", List.of());
         }
         Long doctorId = null;
@@ -116,12 +141,15 @@ public class AgentQueryService {
                 doctorId = id(doctors.get(0), "doctorId");
                 parameters.put("doctorId", doctorId).put("doctorKeyword", doctors.get(0).path("doctorName").asText());
             }
-            if (kind.equals("query_doctors")) return completed(kind, parameters, array(doctors), "医生");
+            if (kind.equals("query_doctors")) {
+                return completed(kind, parameters,
+                        doctorsWithAvailability(doctors, start, end, authorization), "医生");
+            }
         }
 
         ArrayNode schedules = JsonNodeFactory.instance.arrayNode();
         if (doctorId != null) {
-            schedules.addAll((ArrayNode) tools.schedules(null, doctorId, start, end, authorization));
+            schedules.addAll((ArrayNode) findSchedules(waitlist, null, doctorId, start, end, authorization));
         } else {
             // 医院只按精确 deptId 查询；父科室须包含全部后代，任一请求失败则整体失败。
             Set<Long> visited = new HashSet<>();
@@ -131,12 +159,88 @@ public class AgentQueryService {
                 long deptId = id(item, "deptId");
                 if (!visited.add(deptId)) continue;
                 resolvedIds.add(deptId);
-                for (JsonNode schedule : tools.schedules((int) deptId, null, start, end, authorization)) {
+                for (JsonNode schedule : findSchedules(waitlist, (int) deptId, null, start, end, authorization)) {
                     if (scheduleIds.add(id(schedule, "scheduleId"))) schedules.add(schedule);
                 }
             }
         }
-        return completed(kind, parameters, schedules, "可预约排班");
+        return completed(kind, parameters, schedules, waitlist ? "已满排班" : "可预约排班");
+    }
+
+    private JsonNode findSchedules(boolean waitlist, Integer deptId, Long doctorId, LocalDate start, LocalDate end, String auth) {
+        return waitlist ? tools.waitlistSchedules(deptId, doctorId, start, end, auth)
+                : tools.schedules(deptId, doctorId, start, end, auth);
+    }
+
+    /** 为医生目录按统一日期范围附加可预约和满号候补时段。 */
+    private ArrayNode doctorsWithAvailability(List<JsonNode> doctors, LocalDate start, LocalDate end, String auth) {
+        Map<Long, List<JsonNode>> availableByDoctor = new HashMap<>();
+        Map<Long, List<JsonNode>> fullByDoctor = new HashMap<>();
+        Map<Long, JsonNode> waitlistBySchedule = new HashMap<>();
+        Set<Long> departmentIds = new LinkedHashSet<>();
+        for (JsonNode doctor : doctors) departmentIds.add(id(doctor, "deptId"));
+
+        for (long departmentId : departmentIds) {
+            for (JsonNode schedule : tools.allSchedules((int) departmentId, null, start, end, auth)) {
+                String status = schedule.path("status").asText();
+                if (!status.equalsIgnoreCase("open") && !status.equalsIgnoreCase("full")) continue;
+                Map<Long, List<JsonNode>> target = schedule.path("availableSlots").asInt() > 0
+                        ? availableByDoctor : fullByDoctor;
+                target.computeIfAbsent(id(schedule, "doctorId"), ignored -> new ArrayList<>()).add(schedule);
+            }
+            if (bearer(auth)) {
+                for (JsonNode schedule : tools.waitlistSchedules((int) departmentId, null, start, end, auth)) {
+                    waitlistBySchedule.put(id(schedule, "scheduleId"), schedule);
+                }
+            }
+        }
+
+        ArrayNode result = JsonNodeFactory.instance.arrayNode();
+        for (JsonNode doctor : doctors) {
+            long doctorId = id(doctor, "doctorId");
+            ObjectNode item = doctor.deepCopy();
+            item.set("availableSchedules", array(availableByDoctor.getOrDefault(doctorId, List.of())));
+            ArrayNode fullSchedules = item.putArray("fullyBookedSchedules");
+            for (JsonNode schedule : fullByDoctor.getOrDefault(doctorId, List.of())) {
+                ObjectNode full = schedule.deepCopy();
+                JsonNode waitlist = waitlistBySchedule.get(id(schedule, "scheduleId"));
+                if (waitlist != null && waitlist.isObject()) full.setAll((ObjectNode) waitlist);
+                fullSchedules.add(full);
+            }
+            item.put("availabilityChecked", true);
+            item.put("waitlistChecked", bearer(auth));
+            item.put("availabilityStart", start.toString());
+            item.put("availabilityEnd", end.toString());
+            result.add(item);
+        }
+        return result;
+    }
+
+    private boolean bearer(String auth) {
+        return auth != null && auth.startsWith("Bearer ") && !auth.substring(7).isBlank();
+    }
+
+    /** 从患者本人的预约中筛选候选项，动作与具体记录由患者在页面选择。 */
+    private ChatResult appointmentActions(IntentResult intent, ObjectNode parameters, String auth) {
+        String action = text(intent.parameters(), "action", parameters);
+        if (action == null || !ToolConversation.APPOINTMENT_ACTIONS.contains(action)) {
+            return clarify(intent.intent(), parameters, "请说明要对预约执行的操作。", List.of());
+        }
+        Set<String> statuses = switch (action) {
+            case "cancel", "reschedule", "edit_notes" -> Set.of("pending", "booked");
+            case "pay" -> Set.of("pending");
+            default -> Set.of("pending_patient_confirm", "waiting_patient_action");
+        };
+        var dateFilter = AppointmentFilter.from(intent.parameters(), null, "all");
+        String doctor = text(intent.parameters(), "doctorKeyword", parameters);
+        String department = text(intent.parameters(), "departmentKeyword", parameters);
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var records = dateFilter.select(tools.appointments(auth), today).stream()
+                .filter(row -> statuses.contains(row.path("status").asText()))
+                .filter(row -> doctor == null || row.path("doctorName").asText().contains(doctor))
+                .filter(row -> department == null || row.path("deptName").asText().contains(department))
+                .toList();
+        return completed(intent.intent(), parameters, array(records), "可处理的预约");
     }
 
     /** 在本人预约中先筛选并按所选时序排列，再应用游标与数量。 */
@@ -149,6 +253,29 @@ public class AgentQueryService {
         int total = records.size();
         ObjectNode page = JsonNodeFactory.instance.objectNode().put("total", total);
         filter.describe(page, all);
+        if (intent.parameters().path("expenseSummary").asBoolean(false)) {
+            BigDecimal expenseTotal = BigDecimal.ZERO;
+            int paidCount = 0;
+            int missingAmountCount = 0;
+            for (JsonNode record : all) {
+                if (!record.path("paymentStatus").asText().equals("paid")) continue;
+                JsonNode amount = record.path("feeFinal");
+                if (!amount.isNumber()) {
+                    missingAmountCount++;
+                    continue;
+                }
+                expenseTotal = expenseTotal.add(amount.decimalValue());
+                paidCount++;
+            }
+            page.put("expenseTotal", expenseTotal.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString())
+                    .put("paidAppointmentCount", paidCount)
+                    .put("missingAmountCount", missingAmountCount)
+                    .put("expenseBasis", "paymentStatus=paid 的预约 feeFinal 合计；未支付和已退款记录不计入");
+            String reply = "已按本人预约的实际支付记录汇总，已支付且未退款的挂号费合计 "
+                    + expenseTotal.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + " 元，共 " + paidCount + " 笔。";
+            if (missingAmountCount > 0) reply += "另有 " + missingAmountCount + " 笔已支付记录缺少费用，未计入合计。";
+            return new ChatResult(200, "completed", intent.intent(), page, reply, array(List.of()), array(List.of()));
+        }
         int start = 0;
         if (next && filter.matches(context) && context.afterAppointmentId() != null) {
             for (int i = 0; i < total; i++) {

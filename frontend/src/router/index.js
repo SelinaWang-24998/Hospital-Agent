@@ -6,6 +6,7 @@ import Profile from '@/views/Profile.vue'
 import HomePage from '@/views/HomePage.vue'
 import Department from '@/views/Department.vue'
 import Password from '@/views/Password.vue'
+import ChangePasswordPage from '@/views/ChangePasswordPage.vue'
 import DoctorProfile from '@/views/DoctorProfile.vue'
 import DoctorSchedule from '@/views/DoctorSchedule.vue'
 import AdminProfile from '@/views/AdminProfile.vue'
@@ -27,7 +28,11 @@ const routes = [
   { path: '/department', name: 'department', component: Department }, //科室导览页
   { path: '/departmentSchedule', name: 'departmentSchedule', component: DepartmentSchedule }, //科室排班页（接受参数）
   { path: '/doctorSchedule', name: 'doctorSchedule', component: () => import('@/views/ScheduleByDoctor.vue') }, //医生排班页（接受参数）
-  { path: '/password', name: 'password', component: Password }, // 修改密码页
+  { path: '/password', name: 'password', component: ChangePasswordPage,
+    beforeEnter: () => localStorage.getItem('token') && localStorage.getItem('role') === 'patient'
+      ? true
+      : { name: 'login', params: { role: 'patient' }, query: { redirect: '/password' } } },
+  { path: '/password/recover', name: 'passwordRecovery', component: Password }, // 邮箱验证码找回密码
 
   //候补相关页面
   { path: '/waitlist/my', name: 'myWaitlist', component: MyWaitlist }, //我的候补

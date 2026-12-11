@@ -1,6 +1,8 @@
 package org.example.hospitalagent.client;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,12 +34,20 @@ public class HospitalApiClient {
 
     /** 按固定工具提供的路径和参数发起 GET 请求，并转发当前用户 JWT。 */
     public JsonNode get(String path, Map<String, ?> parameters, String authorization) {
+        return request(HttpMethod.GET, path, parameters, null, authorization);
+    }
+
+    /** 发起由业务工具指定的医院请求，统一编码查询参数并透传凭证。 */
+    public JsonNode request(HttpMethod method, String path, Map<String, ?> parameters,
+                            Map<String, ?> body, String authorization) {
         var uri = UriComponentsBuilder.fromPath(path);
-        parameters.forEach((key, value) -> uri.queryParam(key, value));
-        return restClient.get().uri(uri.build().encode().toUriString())
+        parameters.keySet().forEach(key -> uri.queryParam(key, "{" + key + "}"));
+        var request = restClient.method(method).uri(uri.build().toUriString(), parameters)
                 .headers(headers -> {
                     if (authorization != null) headers.set(HttpHeaders.AUTHORIZATION, authorization);
-                }).retrieve().body(JsonNode.class);
+                });
+        if (body != null) request.contentType(MediaType.APPLICATION_JSON).body(body);
+        return request.retrieve().body(JsonNode.class);
     }
 
     /** 提交已确认的排班，仅由医院通过当前凭证确定患者身份。 */

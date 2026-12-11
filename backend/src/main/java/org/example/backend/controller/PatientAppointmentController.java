@@ -352,7 +352,8 @@ public class PatientAppointmentController {
             @RequestParam(required = false) LocalDate endDate,
             @RequestParam(required = false) Integer timeSlot,
             @RequestParam(required = false) Integer appointmentTypeId,
-            @RequestParam(required = false) Long appointmentId) {
+            @RequestParam(required = false) Long appointmentId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
 
         // 默认日期范围
         if (startDate == null) {
@@ -373,9 +374,10 @@ public class PatientAppointmentController {
         Integer resolvedAppointmentTypeId = appointmentTypeId;
 
         if (appointmentId != null) {
+            Patient patient = resolveCurrentPatient(authHeader, null);
             Appointment appointment = appointmentService.getById(appointmentId);
-            if (appointment == null) {
-                return Result.error("预约不存在");
+            if (patient == null || appointment == null || !patient.getPatientId().equals(appointment.getPatientId())) {
+                return Result.error(404, "预约不存在或无权查看");
             }
             resolvedAppointmentTypeId = appointment.getAppointmentTypeId();
         }

@@ -157,7 +157,7 @@ const props = defineProps({
   },
   appointmentId: {
     type: [Number, String],
-    required: true
+    default: null
   },
   appointmentInfo: {
     type: Object,
@@ -186,9 +186,6 @@ const minDate = today.toISOString().split('T')[0]
 const maxDateObj = new Date(today)
 maxDateObj.setDate(maxDateObj.getDate() + 14)
 const maxDate = maxDateObj.toISOString().split('T')[0]
-
-// Token
-const token = localStorage.getItem('token')
 
 // 可选医生列表（从号源中提取）
 const availableDoctors = computed(() => {
@@ -246,6 +243,7 @@ const filteredSchedules = computed(() => {
 
 // 获取可用号源
 async function fetchAvailableSchedules() {
+  const token = localStorage.getItem('token')
   if (!token) return
   
   loading.value = true
@@ -298,14 +296,13 @@ function selectSchedule(schedule) {
 // 确认改约
 async function handleConfirm() {
   if (!selectedScheduleId.value || submitting.value) return
+  const token = localStorage.getItem('token')
+  if (!token) return
   
   submitting.value = true
   try {
-    const patientId = localStorage.getItem('patientId') || localStorage.getItem('userId')
-    
     const response = await axios.put('/api/patient/appointment/update', {
       appointmentId: props.appointmentId,
-      patientId: Number(patientId),
       newScheduleId: selectedScheduleId.value
     }, {
       headers: { Authorization: `Bearer ${token}` }
@@ -353,6 +350,8 @@ function getTimeSlotName(slot) {
 // 监听弹窗打开
 watch(() => props.visible, (newVal) => {
   if (newVal) {
+    selectedScheduleId.value = null
+    schedules.value = []
     fetchAvailableSchedules()
   }
 })

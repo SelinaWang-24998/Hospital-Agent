@@ -2,6 +2,7 @@
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- 先删除子表（依赖表）
+DROP TABLE IF EXISTS agent_chat_history;
 DROP TABLE IF EXISTS doctor_bio_update_request;
 DROP TABLE IF EXISTS doctor_leaves;
 DROP TABLE IF EXISTS schedules;

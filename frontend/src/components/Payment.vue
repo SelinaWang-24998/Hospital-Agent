@@ -33,7 +33,7 @@
 
       <div class="button-group">
         <button class="cancel" @click="onCancel" :disabled="loading">取消</button>
-        <button class="confirm" @click="handlePay" :disabled="loading || !selectedMethod">
+        <button class="confirm" @click="handlePay" :disabled="loading || !selectedMethod || !feeLoaded">
           {{ loading ? '支付中...' : '确认支付' }}
         </button>
       </div>
@@ -59,6 +59,7 @@ const selectedMethod = ref('alipay')
 // 新增：从后端获取的费用
 const feeOriginal = ref(0)
 const feeFinal = ref(0)
+const feeLoaded = ref(false)
 
 const paymentMethods = [
   { label: '支付宝', value: 'alipay' },
@@ -72,61 +73,34 @@ const displayAmount = computed(() => {
   return Number.isFinite(n) ? n.toFixed(2) : '0.00'
 })
 
-import { nextTick } from 'vue'
-
-
-
-// 监听 visible 和 appointmentId，只要弹窗打开就去获取费用
-watch(() => props.visible,async (v) => {
-     if (v && props.appointmentId) {
-    await nextTick()
-    await fetchFeeInfo()
-  }
-    if (!v) {
-      loading.value = false
-      errorMsg.value = ''
-      selectedMethod.value = 'alipay'
-    }
-  },
-  { flush: 'post' } // 关键：在组件更新后执行
-)
-
-watch(
-  () => props.appointmentId,
-  async (newId) => {
-    console.log('appointmentId changed:', newId)
-    if (props.visible && newId) {
-      await nextTick()
-      await fetchFeeInfo()
-    }
-  }
-)
-
-async function fetchFeeInfo() {
-  if (!props.appointmentId) {
-    console.warn('fetchFeeInfo: appointmentId 为空')
-    errorMsg.value = '预约信息不完整'
+// 当前订单费用获取成功后才能支付，关闭弹窗时取消上一次查询。
+watch([() => props.visible, () => props.appointmentId], async ([visible, appointmentId], _, onCleanup) => {
+  feeLoaded.value = false
+  feeOriginal.value = 0
+  feeFinal.value = 0
+  errorMsg.value = ''
+  if (!visible || !appointmentId) {
+    selectedMethod.value = 'alipay'
     return
   }
-
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
   try {
-    console.log('开始获取费用，appointmentId:', props.appointmentId)
-    const res = await axios.get(`/api/fee/${props.appointmentId}`)
-    
-    if (res.data.code === 200) {
-      feeOriginal.value = res.data.data.feeOriginal || 0
-      feeFinal.value = res.data.data.feeFinal || 0
-      console.log('费用获取成功:', feeOriginal.value, feeFinal.value)
-    } else {
-      throw new Error(res.data.message || '费用查询失败')
-    }
-  } catch (err) {
-    console.error('fetchFeeInfo 出错:', err)
-    feeOriginal.value = 0
-    feeFinal.value = 0
-    errorMsg.value = '无法获取费用，请稍后再试'
+    const token = localStorage.getItem('token')
+    const res = await axios.get(`/api/fee/${appointmentId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+    })
+    if (controller.signal.aborted) return
+    const fee = res.data.data
+    if (res.data.code !== 200 || fee?.feeFinal == null) throw new Error('费用查询失败')
+    feeOriginal.value = Number(fee.feeOriginal ?? fee.feeFinal)
+    feeFinal.value = Number(fee.feeFinal)
+    feeLoaded.value = true
+  } catch {
+    if (!controller.signal.aborted) errorMsg.value = '无法获取费用，请重新打开支付窗口'
   }
-}
+}, { immediate: true })
 
 function handleOverlayClick() {
   onCancel()
@@ -137,6 +111,7 @@ function onCancel() {
 }
 
 async function handlePay() {
+  if (loading.value || !feeLoaded.value) return
   if (!selectedMethod.value) {
     errorMsg.value = '请选择支付方式'
     return

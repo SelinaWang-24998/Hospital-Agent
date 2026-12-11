@@ -204,11 +204,12 @@
 
 <script setup>
 import { reactive, ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import Verify from '@/views/Verify.vue'
 
 const router = useRouter()
+const route = useRoute()
 const isEditing = ref(false)
 const originalProfile = ref({})
 const showVerifyModal = ref(false)
@@ -398,8 +399,11 @@ function handleVerifySuccess() {
 }
 
 // 页面加载时自动获取个人信息
-onMounted(() => {
-  fetchProfile()
+onMounted(async () => {
+  await fetchProfile()
+  if (route.query.action === 'verify' && ['unverified', 'rejected'].includes(profile.status)) {
+    showVerifyModal.value = true
+  }
 })
 </script>
 

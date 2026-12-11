@@ -2,14 +2,19 @@ package org.example.hospitalagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.hospitalagent.agent.AgentQueryService;
+import org.example.hospitalagent.agent.AgentHistory;
 import org.example.hospitalagent.agent.DeepSeekClient;
 import org.example.hospitalagent.client.HospitalApiClient;
 import org.example.hospitalagent.config.AgentProperties;
 import org.example.hospitalagent.controller.AgentController;
 import org.example.hospitalagent.controller.AgentExceptionHandler;
+import org.example.hospitalagent.controller.PatientActionConfirmations;
 import org.example.hospitalagent.tool.HospitalReadTools;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -42,6 +47,8 @@ class AgentConversationHttpTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private MockRestServiceServer model;
     private MockRestServiceServer hospital;
+    private MockRestServiceServer history;
+    private boolean recordedHistory;
     private MockMvc mvc;
     private com.fasterxml.jackson.databind.JsonNode rankedIds;
     private com.fasterxml.jackson.databind.JsonNode toolPayload;
@@ -70,11 +77,26 @@ class AgentConversationHttpTest {
         var properties = new AgentProperties();
         properties.setDeepseekApiUrl("https://model.test/chat");
         properties.setDeepseekApiKey("model-test");
-        var service = new AgentQueryService(new DeepSeekClient(modelBuilder.build(), properties, mapper),
-                new HospitalReadTools(new HospitalApiClient(hospitalBuilder.build())));
-        mvc = MockMvcBuilders.standaloneSetup(new AgentController(
-                new DeepSeekClient(modelBuilder.build(), properties, mapper), service,
-                new org.example.hospitalagent.controller.BookingConfirmations(new HospitalApiClient(hospitalBuilder.build()))))
+        var client = new HospitalApiClient(hospitalBuilder.build());
+        var reads = new HospitalReadTools(client);
+        var deepSeek = new DeepSeekClient(modelBuilder.build(), properties, mapper);
+        var service = new AgentQueryService(deepSeek, reads);
+        var historyBuilder = RestClient.builder().baseUrl("https://hospital.test");
+        history = MockRestServiceServer.bindTo(historyBuilder).build();
+        history.expect(org.springframework.test.web.client.ExpectedCount.manyTimes(),
+                        requestTo("https://hospital.test/api/patient/agent-history"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(HttpMethod.POST))
+                .andRespond(request -> {
+                    recordedHistory = true;
+                    var content = mapper.readTree(((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsBytes());
+                    org.junit.jupiter.api.Assertions.assertEquals(2, content.size());
+                    org.junit.jupiter.api.Assertions.assertTrue(content.path("question").isTextual());
+                    org.junit.jupiter.api.Assertions.assertTrue(content.path("reply").isTextual());
+                    return withSuccess("{\"id\":42}", MediaType.APPLICATION_JSON).createResponse(request);
+                });
+        mvc = MockMvcBuilders.standaloneSetup(new AgentController(deepSeek, service,
+                new org.example.hospitalagent.controller.BookingConfirmations(client), new PatientActionConfirmations(client, reads),
+                new AgentHistory(new HospitalApiClient(historyBuilder.build()))))
                 .setControllerAdvice(new AgentExceptionHandler()).build();
     }
 
@@ -99,6 +121,13 @@ class AgentConversationHttpTest {
                 .andRespond(withSuccess("{\"code\":200,\"data\":" + data + "}", MediaType.APPLICATION_JSON));
     }
 
+    private void noDoctorSchedules(int... departmentIds) {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (int id : departmentIds) {
+            hospital("/api/patient/schedules/all?deptId=" + id + "&startDate=" + today + "&endDate=" + today.plusDays(6), "[]");
+        }
+    }
+
     private ResultActions chat(String token) throws Exception {
         var request = post("/api/agent/chat").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"message\":\"测试问题\"}".getBytes(StandardCharsets.UTF_8));
@@ -107,6 +136,140 @@ class AgentConversationHttpTest {
     }
 
     private void verify() { model.verify(); hospital.verify(); }
+
+    @Test void successfulPatientChatSavesTheExactExchangeWithCurrentCredentials() throws Exception {
+        history.reset();
+        history.expect(requestTo("https://hospital.test/api/patient/agent-history"))
+                .andExpect(header("Authorization", "Bearer patient-a"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
+                        .json("{\"question\":\"测试问题\",\"reply\":\"请说明需求\"}",
+                                org.springframework.test.json.JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"id\":42}", MediaType.APPLICATION_JSON));
+        intent("unknown", "{}");
+        chat("Bearer patient-a").andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .doesNotExist("X-Agent-History-Status"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Agent-History-Id", "42"));
+        history.verify();
+        verify();
+    }
+
+    @Test void anonymousChatDoesNotSaveAnExchange() throws Exception {
+        intent("unknown", "{}");
+        chat(null).andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertFalse(recordedHistory);
+        verify();
+    }
+
+    @Test void historyStorageFailureStillReturnsModelReplyAndStatus() throws Exception {
+        history.reset();
+        history.expect(requestTo("https://hospital.test/api/patient/agent-history"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        intent("unknown", "{}");
+        chat("Bearer patient-a").andExpect(status().isOk())
+                .andExpect(jsonPath("$.reply").value("请说明需求"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Agent-History-Status", "unavailable"));
+        history.verify();
+        verify();
+    }
+
+    /** 对话只准备操作，同一个确认码只能由原患者使用一次。 */
+    @ParameterizedTest
+    @CsvSource({
+            "cancel,booked,cancel,cancel",
+            "review_changes,pending_patient_confirm,confirm_reassign,confirm-reassign",
+            "review_changes,pending_patient_confirm,reject_reassign,reject-reassign",
+            "review_changes,waiting_patient_action,acknowledge_cancel,acknowledge-cancel"
+    })
+    void confirmsOnlyTheDisplayedAppointment(String action, String status, String key, String hospitalAction) throws Exception {
+        intent("manage_appointments", "{\"action\":\"" + action + "\",\"appointmentId\":999}");
+        String records = "[{\"appointmentId\":47,\"status\":\"" + status + "\",\"doctorName\":\"私有医生\"}]";
+        hospital("/api/patient/appointment/list", records);
+        hospital("/api/patient/appointment/list", records);
+        hospital.expect(requestTo("https://hospital.test/api/patient/appointment/" + hospitalAction + "?appointmentId=47"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(HttpMethod.PUT))
+                .andExpect(header("Authorization", "Bearer patient-a"))
+                .andRespond(withSuccess("{\"code\":200,\"data\":\"医院操作成功\"}", MediaType.APPLICATION_JSON));
+        String token = actionToken(chat("Bearer patient-a"), key);
+        org.junit.jupiter.api.Assertions.assertFalse(toolPayload.toString().contains("私有医生"));
+        org.junit.jupiter.api.Assertions.assertFalse(toolPayload.toString().contains(token));
+        confirmAction(token, "Bearer patient-b", null).andExpect(status().isConflict());
+        confirmAction(token, "Bearer patient-a", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("医院操作成功"));
+        confirmAction(token, "Bearer patient-a", null).andExpect(status().isConflict());
+        verify();
+    }
+
+    @Test void rejectsAnAppointmentThatChangedAfterSelection() throws Exception {
+        intent("manage_appointments", "{\"action\":\"cancel\"}");
+        hospital("/api/patient/appointment/list", "[{\"appointmentId\":47,\"status\":\"booked\"}]");
+        hospital("/api/patient/appointment/list", "[{\"appointmentId\":47,\"status\":\"cancelled\"}]");
+        String token = actionToken(chat("Bearer patient-a"), "cancel");
+        confirmAction(token, "Bearer patient-a", null).andExpect(status().isConflict());
+        verify();
+    }
+
+    @Test void sendsNotesOnlyOnConfirmationAndEncodesQueryTextOnce() throws Exception {
+        intent("manage_appointments", "{\"action\":\"edit_notes\"}");
+        String records = "[{\"appointmentId\":47,\"status\":\"booked\"}]";
+        hospital("/api/patient/appointment/list", records);
+        hospital("/api/patient/appointment/list", records);
+        hospital.expect(requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("/api/patient/appointment/update-notes?"),
+                        org.hamcrest.Matchers.containsString("appointmentId=47"),
+                        org.hamcrest.Matchers.containsString("notes=%E5%A4%87%E6%B3%A8%20%2B%26"))))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(HttpMethod.PUT))
+                .andRespond(withSuccess("{\"code\":200,\"data\":\"备注修改成功\"}", MediaType.APPLICATION_JSON));
+        confirmAction(actionToken(chat("Bearer patient-a"), "edit_notes"), "Bearer patient-a", "备注 +&")
+                .andExpect(status().isOk());
+        verify();
+    }
+
+    @Test void joinsWaitlistWithTheSelectedScheduleAndNoPatientId() throws Exception {
+        intent("query_waitlist_schedules", "{}");
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String rows = "[{\"scheduleId\":47,\"doctorId\":31,\"deptId\":11,\"workDate\":\"" + today
+                + "\",\"timeSlot\":0,\"canWaitlist\":true,\"remainingWaitlistSlots\":4}]";
+        String path = "/api/waitlist/fully-booked-schedules?";
+        hospital(path + "startDate=" + today + "&endDate=" + today.plusDays(6), rows);
+        hospital(path + "deptId=11&doctorId=31&startDate=" + today + "&endDate=" + today, rows);
+        hospital.expect(requestTo("https://hospital.test/api/waitlist/create"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
+                        .json("{\"scheduleId\":47}", org.springframework.test.json.JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"code\":200,\"message\":\"候补成功\",\"data\":{}}", MediaType.APPLICATION_JSON));
+        confirmAction(actionToken(chat("Bearer patient-a"), "join_waitlist"), "Bearer patient-a", null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.message").value("候补成功"));
+        verify();
+    }
+
+    @Test void hospitalRejectionDoesNotMarkWaitlistCancellationSuccessful() throws Exception {
+        intent("query_waitlist_records", "{}");
+        String records = "[{\"waitId\":47,\"status\":\"waiting\",\"patientId\":93,\"queuePosition\":2}]";
+        hospital("/api/waitlist/my-detail", records);
+        hospital("/api/waitlist/my-detail", records);
+        hospital.expect(requestTo("https://hospital.test/api/waitlist/cancel/47"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"code\":400,\"message\":\"候补已经转正\"}", MediaType.APPLICATION_JSON));
+        var response = chat("Bearer patient-a").andExpect(jsonPath("$.data[0].patientId").doesNotExist());
+        confirmAction(actionToken(response, "leave_waitlist"), "Bearer patient-a", null)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("候补已经转正"));
+        verify();
+    }
+
+    private String actionToken(ResultActions response, String key) throws Exception {
+        return mapper.readTree(response.andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray())
+                .at("/data/0/actionTokens/" + key).textValue();
+    }
+
+    private ResultActions confirmAction(String token, String auth, String details) throws Exception {
+        var payload = mapper.createObjectNode().put("confirmToken", token);
+        if (details != null) payload.put("details", details);
+        return mvc.perform(post("/api/agent/actions/confirm").header("Authorization", auth)
+                .contentType(MediaType.APPLICATION_JSON).content(payload.toString()));
+    }
 
     @Test void maleFollowUpRetainsHpvTopicAndRecoversFromUnavailableTool() throws Exception {
         intent("unsupported_department_search", "{}", org.hamcrest.Matchers.allOf(
@@ -130,6 +293,7 @@ class AgentConversationHttpTest {
         intent("query_doctors", "{\"departmentKeyword\":\"内科\"}");
         hospital("/api/departments/all", TREE);
         hospital("/api/doctor/list", DOCTORS);
+        noDoctorSchedules(11, 12);
         chat(null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].doctorId").value(31))
                 .andExpect(jsonPath("$.parameters.recommendedDoctorIds[0]").value(32))
@@ -144,6 +308,7 @@ class AgentConversationHttpTest {
                 [{"doctorId":31,"deptId":11,"doctorName":"王明","deptName":"呼吸内科",
                   "bio":"擅长哮喘的诊治","phone":"private","email":"private"}]
                 """);
+        noDoctorSchedules(11);
         chat(null).andExpect(status().isOk());
         var doctor = toolPayload.at("/sample/0");
         org.junit.jupiter.api.Assertions.assertEquals(31, doctor.path("doctorId").asInt());
@@ -255,6 +420,7 @@ class AgentConversationHttpTest {
         intent("query_doctors", "{\"departmentKeyword\":\"内科\",\"deptId\":999}");
         hospital("/api/departments/all", TREE);
         hospital("/api/doctor/list", DOCTORS);
+        noDoctorSchedules(11, 12);
         chat(null).andExpect(status().isOk()).andExpect(jsonPath("$.parameters.deptId").value(10))
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].phone").doesNotExist());

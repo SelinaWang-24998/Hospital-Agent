@@ -30,8 +30,7 @@ public class AgentExceptionHandler {
     /** 映射医院后端返回的 HTTP 错误。 */
     @ExceptionHandler(RestClientResponseException.class)
     public ResponseEntity<?> upstream(RestClientResponseException e) {
-        log.error("上游 HTTP 请求失败: status={}, body={}",
-                e.getStatusCode().value(), e.getResponseBodyAsString(), e);
+        log.warn("上游 HTTP 请求失败，状态码 {}", e.getStatusCode().value());
         int code = e.getStatusCode().value();
         return switch (code) {
             case 401 -> error(401, "医院登录凭证无效或已过期，请重新登录");
@@ -45,7 +44,7 @@ public class AgentExceptionHandler {
     /** 区分上游超时和连接、证书等不可用错误。 */
     @ExceptionHandler(ResourceAccessException.class)
     public ResponseEntity<?> unavailable(ResourceAccessException e) {
-        log.error("上游网络请求失败", e);
+        log.warn("上游网络请求失败，异常类型 {}", e.getClass().getSimpleName());
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
                 return error(504, "医院接口响应超时，请稍后重试");
@@ -56,7 +55,7 @@ public class AgentExceptionHandler {
     /** 处理其他 HTTP 客户端异常。 */
     @ExceptionHandler(RestClientException.class)
     public ResponseEntity<?> malformed(RestClientException e) {
-        log.error("上游响应无法解析", e);
+        log.warn("上游响应无法解析，异常类型 {}", e.getClass().getSimpleName());
         return error(502, "上游服务响应无法解析");
     }
     /** 构造统一格式的错误响应。 */

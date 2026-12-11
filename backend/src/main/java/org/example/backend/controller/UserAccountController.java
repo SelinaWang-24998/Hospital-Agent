@@ -4,12 +4,14 @@ import jakarta.annotation.Resource;
 import org.example.backend.dto.ChangePasswordDTO;
 import org.example.backend.dto.Result;
 import org.example.backend.pojo.User;
+import org.example.backend.security.JwtUser;
 import org.example.backend.service.CaptchaService;
 import org.example.backend.service.UserService;
 import org.example.backend.util.EmailAPI;
 import org.example.backend.util.EmailTemplateEnum;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -114,10 +116,10 @@ public class UserAccountController {
      * 修改密码接口
      */
     @PutMapping("/changePassword")
-    public Result<Void> changePassword(@RequestBody ChangePasswordDTO dto) {
-
-        if (dto.getUserId() == null) {
-            return Result.error("用户ID不能为空");
+    public Result<Void> changePassword(@RequestBody ChangePasswordDTO dto,
+                                       @AuthenticationPrincipal JwtUser currentUser) {
+        if (currentUser == null || currentUser.userId() == null) {
+            return Result.error(401, "请先登录");
         }
 
         if (dto.getOldPassword() == null || dto.getOldPassword().isBlank()) {
@@ -134,7 +136,7 @@ public class UserAccountController {
 
         try {
             userService.changePassword(
-                    dto.getUserId(),
+                    currentUser.userId(),
                     dto.getOldPassword(),
                     dto.getNewPassword()
             );

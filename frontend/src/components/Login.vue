@@ -75,7 +75,7 @@
               没有账号？ <router-link to="/register">立即注册</router-link>
             </p>
             <p v-if="currentRole !== 'admin'" class="footer-link">
-              <router-link to="/password">忘记密码？</router-link>
+              <router-link to="/password/recover">忘记密码？</router-link>
             </p>
           </div>
         </form>

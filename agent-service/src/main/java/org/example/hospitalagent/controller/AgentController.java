@@ -2,6 +2,8 @@ package org.example.hospitalagent.controller;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.example.hospitalagent.agent.AgentHistory;
 import org.example.hospitalagent.agent.AgentQueryService;
 import org.example.hospitalagent.agent.DeepSeekClient;
 import org.example.hospitalagent.agent.IntentResult;
@@ -16,19 +18,24 @@ import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/agent")
-/** Agent 统一入口，提供健康检查、正式只读对话和内部意图诊断。 */
+/** 提供健康检查、患者对话、业务确认和内部意图诊断。 */
 public class AgentController {
     private static final Pattern QUESTION_MARKS_ONLY = Pattern.compile("[?？\\s\\p{Z}]+");
     private final DeepSeekClient deepSeekClient;
     private final AgentQueryService queryService;
+    private final BookingConfirmations bookings;
+    private final PatientActionConfirmations patientActions;
+    private final AgentHistory history;
 
-    /** 注入模型客户端和只读查询编排服务。 */
-    public AgentController(DeepSeekClient deepSeekClient, AgentQueryService queryService, BookingConfirmations bookings) {
+    public AgentController(DeepSeekClient deepSeekClient, AgentQueryService queryService,
+                           BookingConfirmations bookings, PatientActionConfirmations patientActions,
+                           AgentHistory history) {
         this.deepSeekClient = deepSeekClient;
         this.queryService = queryService;
         this.bookings = bookings;
+        this.patientActions = patientActions;
+        this.history = history;
     }
-    private final BookingConfirmations bookings;
 
     /** 返回 Agent 服务存活状态。 */
     @GetMapping("/health")
@@ -36,16 +43,25 @@ public class AgentController {
         return ResponseEntity.ok("hospital-agent-service is running");
     }
 
-    /** 正式对话入口：识别意图并执行只读医院查询。 */
+    /** 运行患者对话，为实际医院记录补充可选操作。 */
     @PostMapping(value = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
-    public AgentQueryService.ChatResult chat(@Valid @RequestBody Request request,
+    public ResponseEntity<AgentQueryService.ChatResult> chat(@Valid @RequestBody Request request,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         validateMessage(request.message());
         var result = queryService.query(request.message(), authorization, request.context());
+        var saved = history.save(request.message(), result.reply(), authorization);
+        attachOptions(result, authorization);
+        result.related().forEach(part -> attachOptions(part, authorization));
+        var response = ResponseEntity.ok();
+        if (saved.id() != null) response.header("X-Agent-History-Id", saved.id().toString());
+        if (saved.unavailable()) response.header("X-Agent-History-Status", "unavailable");
+        return response.body(result);
+    }
+
+    private void attachOptions(AgentQueryService.ChatResult result, String authorization) {
         bookings.attach(result, authorization);
-        result.related().forEach(part -> bookings.attach(part, authorization));
-        return result;
+        patientActions.attach(result, authorization);
     }
 
     /** 只有点击具体排班的确认按钮才提交医院创建接口。 */
@@ -55,6 +71,15 @@ public class AgentController {
         return Map.of("code", 200, "appointmentId", bookings.confirm(request.confirmToken(), authorization));
     }
     public record Confirmation(@NotBlank String confirmToken) {}
+
+    /** 提交页面中明确确认的一项患者操作。 */
+    @PostMapping("/actions/confirm")
+    public Map<String, Object> confirmAction(@Valid @RequestBody ActionConfirmation request,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        return Map.of("code", 200, "message", patientActions.confirm(request.confirmToken(), request.details(), authorization));
+    }
+
+    public record ActionConfirmation(@NotBlank String confirmToken, @Size(max = 255) String details) {}
 
     /** 内部诊断入口：只返回模型识别结果，不调用医院查询工具。 */
     @PostMapping(value = "/intent", consumes = MediaType.APPLICATION_JSON_VALUE,

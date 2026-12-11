@@ -312,8 +312,12 @@ function handlePaymentError(errorMsg) {
 async function fetchSchedules() {
   loading.value = true
   try {
-    const startDate = new Date().toISOString().split('T')[0]
-    const endDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    const today = shanghaiToday()
+    const latest = addDays(today, 6)
+    const requestedStart = typeof route.query.startDate === 'string' ? route.query.startDate : today
+    const startDate = requestedStart >= today && requestedStart <= latest ? requestedStart : today
+    const requestedEnd = typeof route.query.endDate === 'string' ? route.query.endDate : latest
+    const endDate = requestedEnd >= startDate && requestedEnd <= latest ? requestedEnd : latest
 
     const [scheduleRes, feeRes] = await Promise.all([
       axios.get(`/api/patient/appointment/all-schedules/doctor/${doctorId.value}`, {
@@ -346,6 +350,20 @@ async function fetchSchedules() {
   } finally {
     loading.value = false
   }
+}
+
+function shanghaiToday() {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date())
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
+function addDays(dateString, days) {
+  const [year, month, day] = dateString.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day + days))
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
 }
 
 async function fetchDoctorInfo() {

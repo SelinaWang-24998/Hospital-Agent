@@ -393,6 +393,7 @@ public class NotificationEmailService {
     /**
      * 发送候补成功通知
      */
+    @Async("emailTaskExecutor")
     public void sendWaitlistCreatedNotification(Long patientId, Integer scheduleId, Integer queuePosition) {
         try {
             Patient patient = patientMapper.selectById(patientId);

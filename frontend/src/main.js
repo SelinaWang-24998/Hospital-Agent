@@ -12,7 +12,7 @@ let authExpiredHandled = false
 // backend changes from Redis UUID tokens to signed JWT access tokens.
 axios.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
-  if (token) {
+  if (token && !config.headers.has('Authorization')) {
     config.headers = config.headers || {}
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -23,6 +23,9 @@ axios.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
+      const currentToken = localStorage.getItem('token')
+      const requestAuthorization = error.config?.headers?.get('Authorization')
+      if (currentToken && requestAuthorization !== `Bearer ${currentToken}`) return Promise.reject(error)
       // Several requests can fail together when an access token expires.
       // Show one message and perform one redirect for the whole application.
       if (!authExpiredHandled) {

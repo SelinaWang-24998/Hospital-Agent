@@ -44,10 +44,13 @@ class AgentIntentHttpTest {
         properties.setDeepseekApiKey("test-only");
         var client = new DeepSeekClient(builder.build(), properties, mapper);
         var hospitalBuilder = RestClient.builder().baseUrl("https://hospital.test");
-        var queryService = new AgentQueryService(client,
-                new HospitalReadTools(new HospitalApiClient(hospitalBuilder.build())));
+        var hospital = new HospitalApiClient(hospitalBuilder.build());
+        var reads = new HospitalReadTools(hospital);
+        var queryService = new AgentQueryService(client, reads);
         mvc = MockMvcBuilders.standaloneSetup(new AgentController(client, queryService,
-                new org.example.hospitalagent.controller.BookingConfirmations(new HospitalApiClient(hospitalBuilder.build()))))
+                new org.example.hospitalagent.controller.BookingConfirmations(hospital),
+                new org.example.hospitalagent.controller.PatientActionConfirmations(hospital, reads),
+                new org.example.hospitalagent.agent.AgentHistory(hospital)))
                 .setControllerAdvice(new AgentExceptionHandler())
                 .build();
     }

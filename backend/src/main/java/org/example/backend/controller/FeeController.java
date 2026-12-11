@@ -5,6 +5,8 @@ import org.example.backend.dto.Result;
 import org.example.backend.pojo.Appointment;
 import org.example.backend.pojo.AppointmentType;
 import org.example.backend.service.AppointmentService;
+import org.example.backend.service.PatientService;
+import org.example.backend.util.TokenUtil;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -21,15 +23,22 @@ public class FeeController {
     @Resource
     private AppointmentService appointmentService;
 
+    @Resource
+    private PatientService patientService;
+
+    @Resource
+    private TokenUtil tokenUtil;
+
     /**
      * 根据appointmentId获取对应的费用
      */
     @GetMapping("/{appointmentId}")
-    public Result<Object> getFee(@PathVariable("appointmentId") Long appointmentId) {
+    public Result<Object> getFee(@PathVariable("appointmentId") Long appointmentId,
+                                 @RequestHeader(value = "Authorization", required = false) String auth) {
         try {
             Appointment appointment = appointmentService.getById(appointmentId);
-            if (appointment == null) {
-                return Result.error("预约不存在");
+            if (!owns(appointment, auth)) {
+                return Result.error(404, "预约不存在或无权查看");
             }
 
             // 只返回所需字段
@@ -50,8 +59,19 @@ public class FeeController {
      * 根据挂号ID计算费用并写回数据库
      */
     @PostMapping("/{appointmentId}")
-    public Result<Object> calculateFee(@PathVariable Long appointmentId) {
+    public Result<Object> calculateFee(@PathVariable Long appointmentId,
+                                       @RequestHeader(value = "Authorization", required = false) String auth) {
+        if (!owns(appointmentService.getById(appointmentId), auth)) {
+            return Result.error(404, "预约不存在或无权操作");
+        }
         return appointmentService.calculateFee(appointmentId);
+    }
+
+    /** 费用详情和重算使用同一个患者归属校验。 */
+    private boolean owns(Appointment appointment, String auth) {
+        if (appointment == null) return false;
+        Long userId = tokenUtil.resolveUserIdFromToken(tokenUtil.extractToken(auth, null));
+        return userId != null && appointment.getPatientId().equals(patientService.getPatientIdByUserId(userId));
     }
 
     /**

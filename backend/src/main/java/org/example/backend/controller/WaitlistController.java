@@ -69,17 +69,11 @@ public class WaitlistController {
                 return Result.error("用户未认证，请前去个人中心认证");
             }
 
-            // 如果 param 中没有 patientId，则根据 userId 查询 patientId
-            if (param.getPatientId() == null) {
-                Patient patient = patientService.getOne(
-                        new QueryWrapper<Patient>().lambda()
-                                .eq(Patient::getUserId, userId)
-                );
-                if (patient == null) {
-                    return Result.error("患者信息不存在");
-                }
-                param.setPatientId(String.valueOf(patient.getPatientId()));
+            Long patientId = patientService.getPatientIdByUserId(userId);
+            if (patientId == null) {
+                return Result.error("患者信息不存在");
             }
+            param.setPatientId(String.valueOf(patientId));
 
             // 创建候补
             Waitlist waitlist = waitlistService.createWaitlist(param);
