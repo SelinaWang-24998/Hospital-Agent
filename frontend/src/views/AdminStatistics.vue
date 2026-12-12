@@ -12,6 +12,8 @@
           </p>
         </div>
         <div class="header-actions">
+          <a class="btn ghost" href="#operations-analysis">数据分析助手</a>
+          <a class="btn ghost" href="#operations-weekly">院务运营周报</a>
           <button class="btn ghost" :disabled="loading" @click="exportCSV">
          导出 CSV
           </button>
@@ -66,7 +68,10 @@
       <span class="icon">⚠️</span> {{ errorMessage }}
     </div>
 
-    <section class="kpi-grid">
+    <OperationsWeekly />
+    <OperationsAnalysis />
+
+    <section id="operations-statistics" class="kpi-grid">
       <div class="kpi-card" v-for="(card, index) in summaryCards" :key="card.title">
         <div class="kpi-icon" :class="'icon-' + index">
           <component :is="card.icon" />
@@ -228,6 +233,8 @@
 </template>
 
 <script setup>
+import OperationsWeekly from '@/components/OperationsWeekly.vue'
+import OperationsAnalysis from '@/components/OperationsAnalysis.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, h } from 'vue'
 import axios from 'axios'
 import Navigation from '@/components/Navigation.vue'

@@ -120,6 +120,27 @@ public class DeepSeekClient {
         return response.at("/choices/0/message");
     }
 
+    /** Request a structured answer without giving the model any executable tools. */
+    JsonNode structuredAnswer(String system, String input) {
+        String apiKey = properties.getDeepseekApiKey();
+        if (apiKey == null || apiKey.isBlank()) throw new RestClientException("未配置 DEEPSEEK_API_KEY");
+        JsonNode response = client.post().uri(properties.getDeepseekApiUrl())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("model", properties.getDeepseekModel(), "temperature", 0,
+                        "response_format", Map.of("type", "json_object"),
+                        "messages", List.of(Map.of("role", "system", "content", system),
+                                Map.of("role", "user", "content", input))))
+                .retrieve().body(JsonNode.class);
+        try {
+            JsonNode parsed = mapper.readTree(extractJson(response == null ? "" : response.at("/choices/0/message/content").asText()));
+            if (parsed != null && parsed.isObject()) return parsed;
+        } catch (IOException ignored) {
+            // Invalid model output is handled like any other upstream response failure.
+        }
+        throw new RestClientException("模型未返回有效的周报 JSON");
+    }
+
     private IntentResult parseResult(JsonNode root) {
         String content = root == null ? "" : root.path("choices").path(0).path("message").path("content").asText("");
         if (content.isBlank()) {
